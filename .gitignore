@@ -1,0 +1,14 @@
+# NEVER commit these. They hold your device inventory, API-key hashes,
+# scan results and audit log, which could help an attacker.
+data/
+
+# Python housekeeping
+__pycache__/
+*.pyc
+venv/
+.venv/
+
+# Secrets and key material, just in case one lands in this folder by accident
+.env
+*.key
+id_*
