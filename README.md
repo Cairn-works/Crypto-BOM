@@ -115,10 +115,19 @@ can see where post-quantum algorithms are already in use.
   environment variables) or put it behind a TLS reverse proxy.
 
 ## Known limitations
-- Output follows the CycloneDX 1.6 CBOM structure but was NOT validated against
-  the official JSON schema (no internet in the build environment). Validate
-  with the CycloneDX CLI before relying on it.
+- Schema validation: output from a TLS probe plus a static scan validates
+  against the official CycloneDX 1.6 JSON schema (bom-1.6.schema.json, checked
+  with a JSON Schema Draft 7 validator, 0 errors). Output from the SSH, network,
+  Windows and cloud collectors hasn't been schema-checked yet. To check your own
+  output, use the CycloneDX CLI: `cyclonedx validate --input-file your.cbom.json`.
 - TLS 1.3: only the server's preferred suite is recorded.
+- The TLS probe can't see the key exchange group, because Python's `ssl` module
+  doesn't report it. So it can't tell whether a server offers a post-quantum
+  hybrid key exchange such as X25519MLKEM768. To check that by hand, use
+  OpenSSL 3.5 or later: `openssl s_client -connect host:443 -groups X25519MLKEM768`.
+- In Java, `Cipher.getInstance("AES")` with no mode means ECB by default. The
+  static scan only catches ECB when it's written out (`AES/ECB/...`,
+  `MODE_ECB`), so search Java code for `getInstance("AES")` by hand.
 - Static scan finds *mentions*, not proof of use; expect false positives.
 - The SSH-based collectors (Linux, network, Windows) and the cloud collector were tested only
   with stand-in programs that return realistic output. Expect small fixes on first contact with
