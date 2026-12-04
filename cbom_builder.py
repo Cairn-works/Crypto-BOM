@@ -204,6 +204,24 @@ class CbomBuilder:
             return f"DSA-{bits}", "signature", bits, "DSA is deprecated"
         return "unknown-public-key", "unknown", None, None
 
+    @staticmethod
+    def _cert_rsa_primitive(cert):
+        """An RSA key can sign or encrypt, so its CycloneDX primitive depends
+        on how the certificate says it may be used. Most RSA certificates
+        today are used for signatures (TLS 1.3 and ECDHE handshakes, code
+        signing), so we call it "signature" unless the certificate's
+        KeyUsage extension allows encryption only (keyEncipherment or
+        dataEncipherment, without digitalSignature)."""
+        try:
+            usage = cert.extensions.get_extension_for_class(x509.KeyUsage).value
+        except x509.ExtensionNotFound:
+            return "signature"
+        if usage.digital_signature:
+            return "signature"
+        if usage.key_encipherment or usage.data_encipherment:
+            return "pke"
+        return "signature"
+
     def add_certificate_from_x509(self, cert, location=None):
         """Add an X.509 certificate plus its signature algorithm and public
         key as linked components. Returns the certificate's bom-ref.
@@ -230,6 +248,8 @@ class CbomBuilder:
         # --- The certificate's public key ---
         key_name, key_primitive, key_bits, key_weak = \
             self.describe_public_key(cert.public_key())
+        if key_primitive == "pke":
+            key_primitive = self._cert_rsa_primitive(cert)
         key_algo_ref = self.add_algorithm(key_name, key_primitive, key_weak)
         key_ref = "crypto/key/" + fingerprint[:32] + "-public"
         key_component = {
@@ -359,7 +379,8 @@ class CbomBuilder:
         key_type is the OpenSSH label: RSA, ECDSA, ED25519 or DSA."""
         key_type = key_type.upper()
         if key_type == "RSA":
-            name, primitive = f"RSA-{bits}", "pke"
+            # SSH host keys only ever sign (to prove the server's identity).
+            name, primitive = f"RSA-{bits}", "signature"
             weak = "RSA key under 2048 bits is too small" if bits < 2048 else None
         elif key_type == "ED25519":
             name, primitive, weak = "Ed25519", "signature", None
