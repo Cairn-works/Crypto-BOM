@@ -67,6 +67,19 @@ def _new_context(version, cipher_string):
     return ctx
 
 
+def _chain_der(tls):
+    """The certificates the server sent (leaf first), as DER bytes.
+    Python 3.13 added get_unverified_chain(); on older versions we get only
+    the leaf, so the issuing CA can't be inventoried from a probe."""
+    getter = getattr(tls, "get_unverified_chain", None)
+    if getter is None:
+        return []
+    try:
+        return [c for c in (getter() or []) if isinstance(c, bytes)]
+    except (ssl.SSLError, ValueError):
+        return []
+
+
 def _handshake(host, port, version, cipher_string, timeout):
     """Try ONE handshake. Returns (status, details) where status is:
        'accepted'    - server completed the handshake
@@ -92,6 +105,7 @@ def _handshake(host, port, version, cipher_string, timeout):
                     "version": tls.version(),
                     "cipher": tls.cipher()[0],  # (name, protocol, bits)
                     "cert_der": tls.getpeercert(binary_form=True),
+                    "chain_der": _chain_der(tls),
                 }
     except ssl.SSLError as err:
         if "NO_PROTOCOLS_AVAILABLE" in str(err):
@@ -112,7 +126,8 @@ def _cipher_catalog():
 def probe_host(host, port, enumerate_ciphers=True, timeout=5.0):
     """Probe one host:port. Returns a plain dict describing what was found."""
     result = {"host": host, "port": port, "reachable": True, "error": None,
-              "versions": {}, "ciphers": {}, "cert_der": None, "notes": []}
+              "versions": {}, "ciphers": {}, "cert_der": None, "chain_der": [],
+              "notes": []}
     catalog = _cipher_catalog()
 
     for label, _short, version in TLS_VERSIONS:
@@ -127,6 +142,7 @@ def probe_host(host, port, enumerate_ciphers=True, timeout=5.0):
         # Keep the certificate from the newest accepted version.
         if result["cert_der"] is None:
             result["cert_der"] = details["cert_der"]
+            result["chain_der"] = details.get("chain_der") or []
         found = {details["cipher"]}
 
         # For TLS 1.2 and older, try each cipher individually to learn the
@@ -235,6 +251,13 @@ def add_probe_result_to_cbom(builder, result):
     if result["cert_der"]:
         cert = x509.load_der_x509_certificate(result["cert_der"])
         cert_ref = builder.add_certificate_from_x509(cert, location=location)
+        # The rest of the chain the server sent: intermediates (and sometimes
+        # the root). Needed to see what kind of key the issuing CA uses.
+        for der in result.get("chain_der", [])[1:]:
+            ca = x509.load_der_x509_certificate(der)
+            ca_ref = builder.add_certificate_from_x509(
+                ca, location=location + " (chain)")
+            builder.link(cert_ref, ca_ref)
 
     for label, short, _v in TLS_VERSIONS:
         if result["versions"].get(label) != "accepted":

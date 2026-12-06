@@ -96,14 +96,28 @@ Each algorithm in the CBOM is tagged with CycloneDX's `nistQuantumSecurityLevel`
 - **1-5** = a post-quantum algorithm and the NIST category its parameter set
   meets (e.g. ML-KEM-768 is 3, ML-DSA-87 is 5), including hybrids such as
   X25519MLKEM768.
-- **Not set** = we can't be sure from the name alone. This includes AES, SHA-2,
-  and names like plain "ML-KEM" that don't say which parameter set is used.
+- **AES with its key size in the name** gets the category NIST gives it in
+  IR 8547 (final, October 2026), Table 6: AES-128 is 1, AES-192 is 3,
+  AES-256 is 5.
+- **Not set** = we can't be sure from the name alone. This includes plain
+  "AES", SHA-2, and names like plain "ML-KEM" that don't say which parameter
+  set is used.
 
 This is separate from the "risk" flag: RSA-2048 is fine today (no risk flag)
 but is still marked quantum-vulnerable because it must be replaced eventually.
 The scan summary reports `quantum_vulnerable_algorithms` as a count. The static
 scan also recognizes ML-KEM, ML-DSA, SLH-DSA/SPHINCS+ and X25519MLKEM768, so you
 can see where post-quantum algorithms are already in use.
+
+### Chrome and ECDSA P-256 certificate authorities
+Chrome intends to stop
+trusting CA keys using ECDSA P-256 as of 15 March 2027 (Chrome security blog,
+"Keeping HTTPS Connections Safe in Chrome", 3 December 2026). Any CA
+certificate the tool finds with a P-256 key gets a `cbom-tool:risk` property
+saying so, and every CA certificate gets `cbom-tool:ca`. The TLS probe also
+records the chain the server sends, so the issuing CA shows up, when it runs
+on Python 3.13 or later. On older Python it sees only the server's own
+certificate.
 
 ## Security design
 - Every request needs an API key; keys are stored only as hashes.
@@ -136,8 +150,11 @@ can see where post-quantum algorithms are already in use.
 - Cloud: AWS covers KMS and ACM only (not load-balancer TLS policies or storage encryption settings);
   Google Cloud and Azure cover KMS / Key Vault keys only (not Azure certificates or managed HSM).
 - Windows lists only EXPLICITLY configured SChannel protocols; unlisted ones use the OS default.
-- Quantum levels come from algorithm NAMES. Symmetric ciphers and hashes are left
-  unmarked on purpose, so "not set" does not mean "safe against quantum computers".
+- Quantum levels come from algorithm NAMES. Hashes, and symmetric ciphers without a
+  key size in the name, are left unmarked on purpose, so "not set" does not mean
+  "safe against quantum computers".
+- The TLS probe records the server's certificate chain only on Python 3.13 or later
+  (`get_unverified_chain`). On 3.10 to 3.12 the issuing CA is not inventoried.
 - Scans run synchronously; large scans will hold the request open.
 
 ## No warranty

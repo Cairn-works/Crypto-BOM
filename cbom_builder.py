@@ -85,6 +85,12 @@ _PQC_LEVELS = [
     (r"slh-?dsa.*192|sphincs.*192", 3),
     (r"slh-?dsa.*128|sphincs.*128", 1),
 ]
+# AES with the key size in the name. NIST IR 8547 (final, October 2026),
+# Table 6, places AES-128 in category 1, AES-192 in category 3 and AES-256
+# in category 5. Plain "AES" (no size) stays unmarked.
+_AES_LEVELS = re.compile(r"(?i)(?<![a-z0-9])aes[-_]?(128|192|256)(?![0-9])")
+_AES_CATEGORY = {"128": 1, "192": 3, "256": 5}
+
 # Names that are post-quantum or hybrid but whose category we can't tell
 # from the name alone (e.g. plain "ML-KEM"): never mark these as vulnerable.
 _PQC_FAMILY = re.compile(r"(?i)ml-?kem|kyber|ml-?dsa|dilithium|slh-?dsa|sphincs|sntrup|falcon|fn-?dsa|hqc")
@@ -104,6 +110,9 @@ def quantum_level(name):
         return None
     if _QUANTUM_VULNERABLE.search(name):
         return 0
+    aes = _AES_LEVELS.search(name)
+    if aes:
+        return _AES_CATEGORY[aes.group(1)]
     return None
 
 
@@ -222,6 +231,15 @@ class CbomBuilder:
             return "pke"
         return "signature"
 
+    @staticmethod
+    def _is_ca(cert):
+        """True if the certificate says it is a certificate authority."""
+        try:
+            return cert.extensions.get_extension_for_class(
+                x509.BasicConstraints).value.ca
+        except x509.ExtensionNotFound:
+            return False
+
     def add_certificate_from_x509(self, cert, location=None):
         """Add an X.509 certificate plus its signature algorithm and public
         key as linked components. Returns the certificate's bom-ref.
@@ -283,6 +301,15 @@ class CbomBuilder:
             properties.append(self._risk_property("Certificate has expired"))
         if cert.subject == cert.issuer:
             properties.append({"name": PROP + "self-signed", "value": "true"})
+        if self._is_ca(cert):
+            properties.append({"name": PROP + "ca", "value": "true"})
+            if key_name == "EC-secp256r1":
+                # Chrome security blog, "Keeping HTTPS Connections Safe in
+                # Chrome", 3 Dec 2026. The key is not weak today; it is flagged
+                # because sites chaining to it need a new certificate first.
+                properties.append(self._risk_property(
+                    "CA key is ECDSA P-256: Chrome intends to stop trusting "
+                    "these CA keys as of 15 March 2027"))
 
         iso = "%Y-%m-%dT%H:%M:%SZ"
         self._register({
